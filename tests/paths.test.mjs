@@ -92,6 +92,20 @@ test('GEMINI_HOME moves every Antigravity root, and a missing surface is simply 
   assert.deepEqual(roots.antigravity, ['/srv/gemini/antigravity-cli', '/srv/gemini/antigravity', '/srv/gemini/antigravity-acp']);
 });
 
+test('an Antigravity agent of Orca becomes a root under agy-sessions, and a missing one adds nothing', async () => {
+  const readdir = async (dir) => {
+    const dirEntry = (name) => ({ name, isDirectory: () => true, isSymbolicLink: () => false });
+    if (dir.endsWith('agy-sessions')) return [dirEntry('bbb'), dirEntry('aaa'), { name: 'notes.txt', isDirectory: () => false, isSymbolicLink: () => false }];
+    return [];
+  };
+  const roots = await rootSpecs({ platform: 'linux', home: '/fixture', env: {}, readdir });
+  const agy = roots.filter((root) => root.kind === 'antigravity' && root.source === 'orca');
+  assert.deepEqual(agy.map((root) => root.path), ['/fixture/.config/orca/agy-sessions/aaa', '/fixture/.config/orca/agy-sessions/bbb']);
+
+  const none = await rootSpecs({ platform: 'linux', home: '/fixture', env: {}, readdir: async () => [] });
+  assert.deepEqual(none.filter((root) => root.kind === 'antigravity' && root.source === 'orca'), []);
+});
+
 test('roots are deduped by realpath, case-insensitively only on win32', async () => {
   const win = await resolveRoots({
     platform: 'win32',
@@ -177,8 +191,12 @@ test('Orca account roots follow each OS convention and an explicit user-data ove
       return [{ name: 'account-a', isDirectory: () => true, isSymbolicLink: () => false }];
     } });
     const p = platform === 'win32' ? path.win32 : path.posix;
-    assert.deepEqual(seen, [p.join(expected, 'claude-profiles'), p.join(expected, 'codex-accounts')]);
-    assert.deepEqual(specs.filter((s) => s.source === 'orca').map((s) => s.path), seen.map((dir) => p.join(dir, 'account-a', 'home')));
+    assert.deepEqual(seen, [p.join(expected, 'claude-profiles'), p.join(expected, 'codex-accounts'), p.join(expected, 'agy-sessions')]);
+    // An account container keeps its home one level down; an Antigravity agent root is the agent itself.
+    assert.deepEqual(
+      specs.filter((s) => s.source === 'orca').map((s) => s.path),
+      seen.map((dir) => (dir.endsWith('agy-sessions') ? p.join(dir, 'account-a') : p.join(dir, 'account-a', 'home'))),
+    );
   }
 });
 

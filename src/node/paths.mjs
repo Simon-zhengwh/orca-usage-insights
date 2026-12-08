@@ -71,6 +71,22 @@ export async function rootSpecs({
       if (entry.isDirectory() || entry.isSymbolicLink()) specs.push({ path: p.join(dir, entry.name, 'home'), kind, source: 'orca' });
     }
   }
+  // Orca runs its Antigravity agents with a private GEMINI_HOME per agent under agy-sessions, so their
+  // sessions live there and not in ~/.gemini. Each one is a root: it holds brain/ and conversations/.
+  {
+    const dir = p.join(userData, 'agy-sessions');
+    let entries = [];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        specs.push({ path: dir, kind: 'antigravity', source: 'orca', message: `无法发现 Antigravity 会话（${error?.code ?? 'error'}）` });
+      }
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isDirectory() || entry.isSymbolicLink()) specs.push({ path: p.join(dir, entry.name), kind: 'antigravity', source: 'orca' });
+    }
+  }
   const seen = new Set();
   return specs.filter((spec) => {
     const key = `${spec.kind}:${platform === 'win32' ? spec.path.toLowerCase() : spec.path}`;
