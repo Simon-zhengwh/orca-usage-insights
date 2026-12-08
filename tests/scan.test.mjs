@@ -1008,6 +1008,38 @@ test('a nested Antigravity root reads every agent home below it as one source', 
   assert.deepEqual([root[0].files, root[0].records], [2, 2]);
 });
 
+test('a new Antigravity agent folder on disk is picked up by the next scan, still as one source', async (t) => {
+  const fx = await fixture(t);
+  const data = path.join(fx.base, 'orca-data');
+  const step = (output) => `${JSON.stringify({
+    step_index: 1,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-12-08T03:00:00Z',
+    model: 'gemini-4-neon-high',
+    input_tokens: 10,
+    cache_read_tokens: 0,
+    output_tokens: output,
+  })}
+`;
+  const addAgent = async (name, output) => {
+    const logs = path.join(data, 'agy-sessions', name, 'brain', `sess-${name}`, '.system_generated', 'logs');
+    await fsp.mkdir(logs, { recursive: true });
+    await fsp.writeFile(path.join(logs, 'transcript.jsonl'), step(output));
+  };
+  await addAgent('first', 10);
+  const scanner = createScanner({ env: { ...fx.env, ORCA_USER_DATA_PATH: data }, home: fx.base, threads: 0 });
+  const turns = (result) => result.records.toRecords().filter((r) => r.provider === 'antigravity').length;
+  assert.equal(turns(await scanner.scan()), 1);
+
+  // A new bot means a new home folder; nothing needs configuring, the next scan of the same folder reads it.
+  await addAgent('second', 20);
+  const next = await scanner.scan({ force: true });
+  assert.equal(turns(next), 2);
+  assert.equal(next.folders.filter((f) => f.kind === 'antigravity' && f.source === 'orca').length, 1);
+});
+
 test('an extra Claude folder that holds projects is read through projects only, like a default root', async (t) => {
   const fx = await fixture(t);
   const backup = path.join(fx.base, 'backup-claude');
