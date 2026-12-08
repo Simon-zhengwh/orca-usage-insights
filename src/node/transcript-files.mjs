@@ -84,7 +84,7 @@ export async function listTranscripts({ fs, platform = process.platform, roots, 
   run.disabled ??= [];
   const folders = [];
   for (const spec of specs) {
-    const { path: folder, kind, source } = spec;
+    const { path: folder, kind, source, nested } = spec;
     const provider = PROVIDERS[kind];
     if (!provider) continue;
     const entry = { path: folder, kind, source, state: 'ok', message: null, paths: new Set(), dirs: [] };
@@ -100,7 +100,8 @@ export async function listTranscripts({ fs, platform = process.platform, roots, 
       entry.state = 'off';
       const top = await canonicalDir(fs, folder);
       if (top === null) continue;
-      const asRoot = source !== 'extra' || (await Promise.all(provider.subdirs.map((sub) => isDirectory(fs, p.join(top, sub))))).some(Boolean);
+      // A nested root keeps its homes below it, so the root itself is what stays out.
+      const asRoot = !nested && (source !== 'extra' || (await Promise.all(provider.subdirs.map((sub) => isDirectory(fs, p.join(top, sub))))).some(Boolean));
       for (const dir of asRoot ? provider.subdirs.map((sub) => p.join(top, sub)) : [top]) {
         const real = await canonicalDir(fs, dir);
         if (real !== null) run.disabled.push(real);
@@ -131,10 +132,15 @@ export async function listTranscripts({ fs, platform = process.platform, roots, 
       }
     }
     // A root, or a folder that holds the provider's subdirs (projects, sessions), is read like a home.
-    // Any other folder is read whole.
-    const asRoot = source !== 'extra' || (await Promise.all(provider.subdirs.map((sub) => isDirectory(fs, p.join(top, sub))))).some(Boolean);
+    // Any other folder is read whole. A nested root holds one home per entry below it (Orca gives each
+    // Antigravity agent its own GEMINI_HOME), and those are read as one source.
+    const asRoot = !nested && (source !== 'extra' || (await Promise.all(provider.subdirs.map((sub) => isDirectory(fs, p.join(top, sub))))).some(Boolean));
+    const homes = nested ? await homesOf(fs, p, top) : null;
+    const dirs = homes
+      ? homes.flatMap((home) => provider.subdirs.map((sub) => p.join(home, sub)))
+      : asRoot ? provider.subdirs.map((sub) => p.join(top, sub)) : [top];
     const paths = [];
-    for (const dir of asRoot ? provider.subdirs.map((sub) => p.join(top, sub)) : [top]) {
+    for (const dir of dirs) {
       const walked = await walkTop(dir);
       if (!walked) continue;
       entry.dirs.push(walked.top);
@@ -176,6 +182,21 @@ function physicalId(path, st, platform) {
   const inode = inodeOf(st);
   if (inode !== null && exactInteger(st.nlink, 2)) return `inode:${inode}`;
   return `path:${identityOf(path, platform)}`;
+}
+
+// The homes of a nested root: its immediate directories, in name order. A home that cannot be listed is
+// left out, and the root's other homes still count.
+async function homesOf(fs, p, top) {
+  let entries;
+  try {
+    entries = await fs.readdir(top, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => p.join(top, entry.name))
+    .sort();
 }
 
 // 'dev:ino', or null when the stat has no trustworthy one. A file replaced by rename changes it.

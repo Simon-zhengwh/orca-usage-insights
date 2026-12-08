@@ -72,20 +72,19 @@ export async function rootSpecs({
     }
   }
   // Orca runs its Antigravity agents with a private GEMINI_HOME per agent under agy-sessions, so their
-  // sessions live there and not in ~/.gemini. Each one is a root: it holds brain/ and conversations/.
+  // sessions live there and not in ~/.gemini. The folder is one nested root: each agent below it is a
+  // home, and the panel shows them as one source instead of one row per agent.
   {
     const dir = p.join(userData, 'agy-sessions');
-    let entries = [];
+    let exists = false;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      exists = (await readdir(dir, { withFileTypes: true })).length > 0;
     } catch (error) {
       if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
         specs.push({ path: dir, kind: 'antigravity', source: 'orca', message: `无法发现 Antigravity 会话（${error?.code ?? 'error'}）` });
       }
     }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isDirectory() || entry.isSymbolicLink()) specs.push({ path: p.join(dir, entry.name), kind: 'antigravity', source: 'orca' });
-    }
+    if (exists) specs.push({ path: dir, kind: 'antigravity', source: 'orca', nested: true });
   }
   const seen = new Set();
   return specs.filter((spec) => {

@@ -969,6 +969,45 @@ test('an Antigravity call gets its duration from the conversation database, and 
   assert.deepEqual(reloaded.map((r) => r.durationMs), [14016, 5000]);
 });
 
+test('a nested Antigravity root reads every agent home below it as one source', async (t) => {
+  const fx = await fixture(t);
+  const data = path.join(fx.base, 'orca-data');
+  const base = path.join(data, 'agy-sessions');
+  const step = (index, output) => `${JSON.stringify({
+    step_index: index,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-11-26T03:08:36Z',
+    model: 'gemini-4-neon-high',
+    input_tokens: 100,
+    cache_read_tokens: 0,
+    output_tokens: output,
+  })}
+`;
+  for (const [agent, session, output] of [['agent-a', 'sess-a', 10], ['agent-b', 'sess-b', 20]]) {
+    const logs = path.join(base, agent, 'brain', session, '.system_generated', 'logs');
+    await fsp.mkdir(logs, { recursive: true });
+    await fsp.writeFile(path.join(logs, 'transcript.jsonl'), step(1, output));
+    await writeAgyIndex(path.join(base, agent, 'conversation_summaries.db'), [
+      [session, JSON.stringify([`file:///D:/work/${agent}`])],
+    ]);
+  }
+  // A file directly in the folder is not a home and is not read.
+  await fsp.writeFile(path.join(base, 'stray.jsonl'), step(2, 99));
+
+  const scanner = createScanner({ env: { ...fx.env, ORCA_USER_DATA_PATH: data }, home: fx.base, threads: 0 });
+  const result = await scanner.scan();
+  const agy = result.records.toRecords().filter((r) => r.provider === 'antigravity');
+  assert.deepEqual(agy.map((r) => [r.sessionId, r.output, r.project]).sort(), [
+    ['sess-a', 10, 'agent-a'],
+    ['sess-b', 20, 'agent-b'],
+  ]);
+  const root = result.folders.filter((f) => f.kind === 'antigravity' && f.source === 'orca');
+  assert.equal(root.length, 1, 'one source, not one per agent');
+  assert.deepEqual([root[0].files, root[0].records], [2, 2]);
+});
+
 test('an extra Claude folder that holds projects is read through projects only, like a default root', async (t) => {
   const fx = await fixture(t);
   const backup = path.join(fx.base, 'backup-claude');
@@ -1368,6 +1407,16 @@ async function writeAgyDb(file, steps, generations) {
   for (const [index, [first, stream]] of generations) {
     insertGen.run(index, bytes(1, Buffer.concat([bytes(11, duration(first)), bytes(12, duration(stream))])));
   }
+  db.close();
+}
+
+async function writeAgyIndex(file, rows) {
+  const { DatabaseSync } = await import('node:sqlite');
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT)');
+  const insert = db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)');
+  for (const [id, uris] of rows) insert.run(id, uris);
   db.close();
 }
 

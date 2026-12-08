@@ -7,17 +7,21 @@ import { pathFor } from './paths.mjs';
 const INDEX_FILE = 'conversation_summaries.db';
 
 // Map of conversation id -> cwd from every root's index. `roots` are the Antigravity roots (the
-// directories that hold brain/), so a root that has no index simply contributes nothing.
+// directories that hold brain/) or nested roots that hold one agent each, so a place without an index
+// simply contributes nothing.
 export async function readAgyCwds({ fs, roots, platform = process.platform } = {}) {
   const p = pathFor(platform);
   const cwds = new Map();
-  const indexes = roots.map((root) => p.join(root, INDEX_FILE));
   const found = [];
-  for (const path of indexes) {
-    try {
-      if ((await fs.stat(path)).isFile()) found.push(path);
-    } catch {
-      // No index next to this root: nothing to read.
+  for (const root of roots) {
+    // A root keeps its index beside brain/. A nested root (Orca's agy-sessions, one agent per folder)
+    // keeps one per agent one level down.
+    for (const path of [p.join(root, INDEX_FILE), ...(await subIndexes(fs, p, root))]) {
+      try {
+        if ((await fs.stat(path)).isFile()) found.push(path);
+      } catch {
+        // No index here: nothing to read.
+      }
     }
   }
   if (found.length === 0) return cwds;
@@ -47,6 +51,20 @@ export async function readAgyCwds({ fs, roots, platform = process.platform } = {
     }
   }
   return cwds;
+}
+
+// `<root>/<agent>/conversation_summaries.db` for every folder below a nested root.
+async function subIndexes(fs, p, root) {
+  let entries;
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => p.join(root, entry.name, INDEX_FILE))
+    .sort();
 }
 
 // `["file:///D:/x/y"]` -> `D:/x/y`. The first workspace wins, and a percent-encoded drive

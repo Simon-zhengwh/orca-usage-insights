@@ -1813,7 +1813,8 @@ function sourceLabel(source) {
   const name = parts.at(-1) || '根目录'
   const type = { orca: 'Orca 目录', default: '默认位置', environment: '环境变量位置', extra: '文件夹' }[source.source] || '文件夹'
   let id = name
-  if (source.source === 'orca') id = (name === 'home' ? parts.at(-2) || name : name).slice(0, 8)
+  // An Orca account folder is a uuid: eight characters tell them apart. A named folder is shown whole.
+  if (source.source === 'orca') id = name === 'home' ? (parts.at(-2) || name).slice(0, 8) : /^[0-9a-f-]{8,}$/i.test(name) ? name.slice(0, 8) : name
   else if (name === 'home' || name === 'claude' || name === 'codex') id = parts.slice(-2).join('/')
   return `${provider} · ${type} · ${id}`
 }
